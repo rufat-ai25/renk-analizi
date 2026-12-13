@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Renk sapma analizi</title>
+<meta name="claude:search" content="Tarayıcıda çalışan bir renk kalite kontrol aracı. Fotoğraf yüklenir, beyaz kağıt, referans renk ve örnek bölgeleri seçilir; RGB'den Lab'a dönüşümle ΔE renk farkı hesaplanır ve OK/NOK kararı verilir. Gemini API ile ikinci görüş alınır ve test sonuçları doğruluk tablosunda toplanır.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#555,#aaa);--line:light-dark(#dcdcdc,#2c2c2c);--panel:light-dark(#f5f5f5,#161616);--mint:#b8f5d0;--ok:#0f8a4a;--nok:#c62828;--w:#2b6cff;--r:#e09000;--s:#d01d7a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.1;margin:0}
+button,select,input{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 16px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:8px;cursor:pointer}
+button.on,button.pri{background:var(--ink);color:var(--bg)}
+button:disabled{opacity:.4;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--s);outline-offset:2px}
+input,select{min-height:44px;padding:0 10px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+small,.mute{color:var(--mute);font-size:13px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--mint);color:#0b0b0b;padding:22px 0}
+header h1{font-size:clamp(28px,4.5vw,44px)}
+header p{margin:6px 0 0;max-width:70ch}
+</style>
+<header><div class="wrap">
+<h1>Renk sapma analizi</h1>
+<p>MAK4451 · Ödev 5 · Senaryo D. Örneğin rengini referans renkle (aynı karede ya da sabitlenmiş referans fotoğrafından) karşılaştırır: beyaz kağıtla ışık düzeltmesi, RGB → Lab dönüşümü, ΔE ve OK / NOK kararı. Gemini ikinci görüş verir.</p>
+</div></header>
+
+<style>
+main.wrap{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;padding-block:24px}
+@media(max-width:900px){main.wrap{grid-template-columns:minmax(0,1fr)}}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center;background:var(--panel)}
+.drop.hot{border-color:var(--s)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.tools button span{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+#stage{position:relative;background:var(--panel);border-radius:12px;overflow:hidden;min-height:260px;display:grid;place-items:center}
+#cv{max-width:100%;height:auto;display:block;touch-action:none;cursor:crosshair}
+#empty{padding:40px;text-align:center;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.row label{display:flex;gap:8px;align-items:center}
+</style>
+<main class="wrap">
+<section>
+  <div class="drop" id="drop">
+    <h2 style="font-size:20px;margin-bottom:6px">1 · Fotoğraf yükle</h2>
+    <input type="file" id="file" accept="image/*" aria-label="Fotoğraf seç">
+    <div class="mute" style="margin-top:6px">Dosyayı buraya sürükleyebilirsin. Fotoğraf bilgisayarında işlenir; yalnızca “Gemini'ye sor” dediğinde küçültülmüş kopyası Google'a gider.</div>
+    <div class="row" style="justify-content:center"><button id="demo" type="button">Demo görüntü üret</button><small>(sentetik, yalnızca deneme için)</small></div>
+  </div>
+
+  <h2 style="font-size:20px;margin-top:18px">2 · Bölgeleri işaretle</h2>
+  <div class="mute">Bir düğme seç, sonra fotoğrafta sürükleyerek dikdörtgen çiz. Kenarlara ve parlama noktalarına taşma.</div>
+  <div class="tools" role="group" aria-label="Bölge seçimi">
+    <button type="button" data-m="W" class="on"><span style="background:var(--w)"></span>Beyaz kağıt</button>
+    <button type="button" data-m="R"><span style="background:var(--r)"></span>Referans renk</button>
+    <button type="button" data-m="S"><span style="background:var(--s)"></span>Örnek</button>
+    <button type="button" id="clear">Bölgeleri sil</button>
+  </div>
+  <div id="stage"><div id="empty">Henüz fotoğraf yok.</div><canvas id="cv" hidden></canvas></div>
+</section>
+
+<style>
+.card{border:1.5px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+#verdict{font:700 clamp(44px,8vw,72px)/1 "Space Grotesk",sans-serif;margin:4px 0}
+#verdict.ok{color:var(--ok)}#verdict.nok{color:var(--nok)}
+.sw{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.sw div{border-radius:8px;height:70px;border:1px solid var(--line);display:flex;align-items:flex-end;padding:6px;font-size:13px}
+.sw b{background:rgba(255,255,255,.85);color:#000;padding:1px 6px;border-radius:4px;font-weight:600}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 14px;font-size:15px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;font-variant-numeric:tabular-nums}
+.big{font:700 34px/1 "Space Grotesk",sans-serif}
+.warn{color:var(--nok);font-size:14px;margin:6px 0 0;padding-left:18px}
+.gem{white-space:pre-wrap;font-size:14px;background:var(--panel);border-radius:8px;padding:10px;margin-top:10px}
+</style>
+<section>
+  <div class="card">
+    <h2 style="font-size:20px">3 · Ayarlar ve analiz</h2>
+    <div class="row">
+      <label>Tolerans ΔE <input id="tol" type="number" step="0.5" min="0.5" value="3" style="width:90px"></label>
+      <label>Formül <select id="fx"><option value="00">CIEDE2000</option><option value="76">CIE76</option></select></label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="wb" checked> Beyaz kağıtla ışık düzeltmesi</label>
+      <label><input type="checkbox" id="lock"> Referansı sabitle</label>
+      <label><input type="checkbox" id="loc" checked> Yerel beyaz (ışık eğimini düzelt)</label>
+    </div>
+    <div class="row">
+      <label>Beklenen <select id="exp"><option value="">—</option><option>OK</option><option>NOK</option></select></label>
+      <input id="name" placeholder="Fotoğraf adı" style="flex:1 1 140px">
+    </div>
+    <div class="row"><button class="pri" id="run" type="button" disabled>Analiz et</button><button id="add" type="button" disabled>Test tablosuna ekle</button></div>
+  </div>
+
+  <div class="card" id="res" aria-live="polite">
+    <small>Karar</small>
+    <div id="verdict">—</div>
+    <div class="mute" id="cls">Üç bölgeyi işaretleyip “Analiz et”e bas.</div>
+    <div class="sw"><div id="swR"><b>Referans</b></div><div id="swS"><b>Örnek</b></div></div>
+    <div class="row" style="gap:24px"><div><small>Renk farkı</small><div class="big" id="de">—</div></div><div><small>Güven</small><div class="big" id="conf">—</div></div></div>
+    <dl class="kv" id="kv"></dl>
+    <ul class="warn" id="warns"></ul>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:20px">4 · Gemini ikinci görüş</h2>
+    <div class="mute">Anahtar yalnızca bu sekmenin belleğinde tutulur, dosyaya ya da tarayıcıya kaydedilmez.</div>
+    <div class="row"><input id="key" type="password" placeholder="Gemini API anahtarı" autocomplete="off" style="flex:1 1 200px"></div>
+    <div class="row"><input id="model" value="gemini-flash-latest" aria-label="Model" style="flex:1 1 160px" list="models"><datalist id="models"></datalist><button id="list" type="button">Modelleri listele</button></div>
+    <div class="row"><label><input type="checkbox" id="auto"> Analizle birlikte otomatik sor</label><button id="ask" type="button" disabled>Gemini'ye sor</button></div>
+    <div class="gem" id="gem" hidden></div>
+  </div>
+</section>
+</main>
+
+<style>
+#tests{border-top:1.5px solid var(--line);padding:24px 0 40px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left}
+th{font-weight:600}
+td.y{color:var(--ok);font-weight:600}td.n{color:var(--nok);font-weight:600}
+#acc{font:700 30px/1 "Space Grotesk",sans-serif;margin:10px 0}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+<section id="tests" class="wrap">
+  <h2 style="font-size:26px">5 · Test ve doğruluk</h2>
+  <div class="mute">Her test fotoğrafında “Beklenen”i seç, analiz et ve tabloya ekle. Tablo rapordaki doğruluk tablosuna kopyalanabilir.</div>
+  <div id="acc">Doğruluk: —</div>
+  <div class="scroll"><table><thead><tr><th>No</th><th>Fotoğraf</th><th>Beklenen</th><th>Sistem</th><th>ΔE</th><th>Gemini</th><th>Doğru mu?</th><th></th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="row"><button id="copy" type="button">Tabloyu kopyala</button><button id="csv" type="button">CSV indir</button><button id="reset" type="button">Tabloyu temizle</button><span class="mute" id="msg"></span></div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),cx=cv.getContext('2d',{willReadFrequently:true});
+let img=null,mode='W',boxes={},drag=null,last=null,lockedRef=null,tests=[];
+const COL={W:'#2b6cff',R:'#e09000',S:'#d01d7a'},LBL={W:'Beyaz',R:'Referans',S:'Örnek'};
+
+/* ---------- renk bilimi ---------- */
+const lin=c=>{c/=255;return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4};
+const gam=c=>{c=Math.max(0,Math.min(1,c));return 255*(c<=0.0031308?12.92*c:1.055*c**(1/2.4)-0.055)};
+const WN=[0.95047,1,1.08883];
+function lin2lab([r,g,b]){
+  const X=0.4124564*r+0.3575761*g+0.1804375*b,Y=0.2126729*r+0.7151522*g+0.0721750*b,Z=0.0193339*r+0.1191920*g+0.9503041*b;
+  const f=t=>t>216/24389?Math.cbrt(t):(24389/27*t+16)/116;
+  const fx=f(X/WN[0]),fy=f(Y/WN[1]),fz=f(Z/WN[2]);
+  return [116*fy-16,500*(fx-fy),200*(fy-fz)];
+}
+const de76=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+function de00([L1,a1,b1],[L2,a2,b2]){
+  const r=Math.PI/180,C1=Math.hypot(a1,b1),C2=Math.hypot(a2,b2),Cm=(C1+C2)/2;
+  const G=0.5*(1-Math.sqrt(Cm**7/(Cm**7+25**7)));
+  const ap1=(1+G)*a1,ap2=(1+G)*a2,Cp1=Math.hypot(ap1,b1),Cp2=Math.hypot(ap2,b2);
+  const hp=(a,b)=>{if(a===0&&b===0)return 0;let h=Math.atan2(b,a)/r;return h<0?h+360:h};
+  const h1=hp(ap1,b1),h2=hp(ap2,b2),dL=L2-L1,dC=Cp2-Cp1;
+  let dh=0;if(Cp1*Cp2!==0){dh=h2-h1;if(dh>180)dh-=360;else if(dh<-180)dh+=360}
+  const dH=2*Math.sqrt(Cp1*Cp2)*Math.sin(dh*r/2),Lm=(L1+L2)/2,Cpm=(Cp1+Cp2)/2;
+  let hm=h1+h2;if(Cp1*Cp2!==0){hm=Math.abs(h1-h2)<=180?(h1+h2)/2:(h1+h2<360?(h1+h2+360)/2:(h1+h2-360)/2)}
+  const T=1-0.17*Math.cos((hm-30)*r)+0.24*Math.cos(2*hm*r)+0.32*Math.cos((3*hm+6)*r)-0.20*Math.cos((4*hm-63)*r);
+  const dTh=30*Math.exp(-(((hm-275)/25)**2)),RC=2*Math.sqrt(Cpm**7/(Cpm**7+25**7));
+  const SL=1+0.015*(Lm-50)**2/Math.sqrt(20+(Lm-50)**2),SC=1+0.045*Cpm,SH=1+0.015*Cpm*T,RT=-Math.sin(2*dTh*r)*RC;
+  return {de:Math.sqrt((dL/SL)**2+(dC/SC)**2+(dH/SH)**2+RT*(dC/SC)*(dH/SH)),dL,dC,dH};
+}
+function hueName(L,a,b){
+  const C=Math.hypot(a,b);if(C<8)return L>85?'beyaz':L<25?'siyah':'gri';
+  const h=(Math.atan2(b,a)*180/Math.PI+360)%360;
+  const n=h<50||h>=350?'kırmızı':h<75?(L<50?'kahverengi':'turuncu'):h<115?'sarı':h<175?'yeşil':h<235?'turkuaz':h<300?'mavi':h<335?'mor':'pembe';
+  return `${n}, h=${Math.round(h)}°`;
+}
+
+/* ---------- bölge istatistiği: parlaklığa göre %10 kırpılmış ortalama ---------- */
+function stats(bx){
+  const x=Math.round(Math.min(bx.x0,bx.x1)),y=Math.round(Math.min(bx.y0,bx.y1)),w=Math.round(Math.abs(bx.x1-bx.x0)),h=Math.round(Math.abs(bx.y1-bx.y0));
+  if(w<4||h<4)return null;
+  const d=cx.getImageData(x,y,w,h).data,n=w*h,px=[];
+  let clip=0;
+  for(let i=0;i<d.length;i+=4){px.push([d[i],d[i+1],d[i+2],0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]]);if(d[i]>=250||d[i+1]>=250||d[i+2]>=250)clip++}
+  px.sort((p,q)=>p[3]-q[3]);
+  const k=Math.floor(n*0.1),sel=px.slice(k,n-k);
+  const m=[0,1,2].map(c=>sel.reduce((s,p)=>s+p[c],0)/sel.length);
+  const sd=Math.sqrt(sel.reduce((s,p)=>s+(p[3]-(0.299*m[0]+0.587*m[1]+0.114*m[2]))**2,0)/sel.length);
+  return {rgb:m,lin:m.map(lin),sd,clip:clip/n,n};
+}
+
+/* ---------- yerel beyaz: bölgenin çevresindeki kağıt pikselleri ---------- */
+function localWhite(bx){
+  const x0=Math.min(bx.x0,bx.x1),y0=Math.min(bx.y0,bx.y1),x1=Math.max(bx.x0,bx.x1),y1=Math.max(bx.y0,bx.y1);
+  const pad=Math.max(40,0.6*Math.max(x1-x0,y1-y0));
+  const X0=Math.max(0,Math.round(x0-pad)),Y0=Math.max(0,Math.round(y0-pad)),X1=Math.min(cv.width,Math.round(x1+pad)),Y1=Math.min(cv.height,Math.round(y1+pad));
+  const d=cx.getImageData(X0,Y0,X1-X0,Y1-Y0).data,W=X1-X0,c=[];
+  for(let i=0,k=0;i<d.length;i+=4,k++){const x=X0+k%W,y=Y0+Math.floor(k/W);if(x>=x0&&x<=x1&&y>=y0&&y<=y1)continue;
+    const r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx-mn<0.12*mx&&mx>40&&mx<250)c.push([r,g,b,0.299*r+0.587*g+0.114*b])}
+  if(c.length<200)return null;
+  c.sort((p,q)=>p[3]-q[3]);const t=c[Math.floor(c.length*0.5)][3],sel=c.filter(p=>p[3]>=t*0.92);
+  const m=[0,1,2].map(j=>sel.reduce((s,p)=>s+p[j],0)/sel.length);return {rgb:m,lin:m.map(lin),n:sel.length};
+}
+
+/* ---------- çizim ---------- */
+function draw(){
+  if(!img)return;
+  cx.drawImage(img,0,0,cv.width,cv.height);
+  const lw=Math.max(2,cv.width/400);
+  for(const k in boxes){const b=boxes[k];cx.strokeStyle=COL[k];cx.lineWidth=lw;
+    cx.strokeRect(b.x0,b.y0,b.x1-b.x0,b.y1-b.y0);
+    cx.fillStyle=COL[k];cx.font=`600 ${Math.round(lw*8)}px Inter,sans-serif`;
+    cx.fillText(LBL[k],Math.min(b.x0,b.x1)+lw*2,Math.min(b.y0,b.y1)-lw*2>lw*8?Math.min(b.y0,b.y1)-lw*2:Math.max(b.y0,b.y1)+lw*9)}
+}
+function rawPixels(){cx.drawImage(img,0,0,cv.width,cv.height)}
+function ready(){const ok=img&&boxes.R&&boxes.S||img&&lockedRef&&boxes.S;$('run').disabled=!ok;$('ask').disabled=!img}
+
+async function load(src,name){
+  let bmp;
+  try{bmp=src instanceof Blob?await createImageBitmap(src,{imageOrientation:'from-image'}):src}catch(e){
+    bmp=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(src)})}
+  const W=bmp.width,H=bmp.height,s=Math.min(1,1600/Math.max(W,H));
+  cv.width=Math.round(W*s);cv.height=Math.round(H*s);img=bmp;boxes={};last=null;
+  $('empty').hidden=true;cv.hidden=false;$('name').value=name||'';draw();ready();
+}
+$('file').onchange=e=>{const f=e.target.files[0];if(f)load(f,f.name)};
+const dz=$('drop');
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('hot')};dz.ondragleave=()=>dz.classList.remove('hot');
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove('hot');const f=e.dataTransfer.files[0];if(f&&f.type.startsWith('image/'))load(f,f.name)};
+
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===b))});
+$('clear').onclick=()=>{boxes={};draw();ready()};
+const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
+cv.onpointerdown=e=>{if(!img)return;cv.setPointerCapture(e.pointerId);const[x,y]=pos(e);drag={x0:x,y0:y,x1:x,y1:y}};
+cv.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e);drag.x1=x;drag.y1=y;boxes[mode]=drag;draw()};
+cv.onpointerup=()=>{if(!drag)return;const b=drag;drag=null;
+  if(Math.abs(b.x1-b.x0)<5||Math.abs(b.y1-b.y0)<5){delete boxes[mode]}
+  else{const nx={W:'R',R:'S',S:'S'}[mode];document.querySelector(`[data-m="${nx}"]`).click()}
+  draw();ready()};
+
+/* ---------- analiz ---------- */
+function analyse(){
+  rawPixels();
+  const W=boxes.W?stats(boxes.W):null,R=boxes.R?stats(boxes.R):null,S=stats(boxes.S);
+  const useLoc=$('loc').checked,LR=useLoc&&boxes.R?localWhite(boxes.R):null,LS=useLoc&&boxes.S?localWhite(boxes.S):null;
+  draw();
+  const warns=[];
+  if(!S){warns.push('Örnek bölgesi çok küçük.');return {warns}}
+  const useWB=$('wb').checked&&W;
+  if($('wb').checked&&!W&&!useLoc)warns.push('Beyaz kağıt seçilmedi: ışık düzeltmesi yapılmadı.');
+  const gain=useWB?W.lin.map(v=>1/Math.max(v,1e-4)):[1,1,1];
+  if(useLoc&&((boxes.R&&!LR&&!($('lock').checked&&lockedRef))||!LS))warns.push('Bölgenin çevresinde yeterli kağıt yok: yerel beyaz yerine genel beyaz kullanıldı.');
+  const corr=(s,lw)=>lw?s.lin.map((v,i)=>v/Math.max(lw.lin[i],1e-4)):s.lin.map((v,i)=>v*gain[i]);
+  let refLab,refLin;
+  if($('lock').checked&&lockedRef){refLab=lockedRef.lab;refLin=lockedRef.lin}
+  else{if(!R){warns.push('Referans bölgesi yok.');return {warns}}refLin=corr(R,LR);refLab=lin2lab(refLin);if($('lock').checked)lockedRef={lab:refLab,lin:refLin}}
+  const sLin=corr(S,LS),sLab=lin2lab(sLin);
+  const d00=de00(refLab,sLab),d76=de76(refLab,sLab);
+  const de=$('fx').value==='00'?d00.de:d76,tol=+$('tol').value||3;
+  if(W){if(W.clip>0.05)warns.push('Beyaz kağıtta doygun (patlamış) piksel var: pozlamayı düşür.');
+    const wl=0.299*W.rgb[0]+0.587*W.rgb[1]+0.114*W.rgb[2];if(wl<90)warns.push('Beyaz kağıt çok karanlık: ışığı artır.');}
+  for(const[k,s]of[['Referans',R],['Örnek',S]])if(s&&s.sd>18)warns.push(`${k} bölgesi homojen değil (σ=${s.sd.toFixed(1)}): gölge, yazı ya da kenar var.`);
+  if(S.clip>0.05)warns.push('Örnekte parlama var.');
+  let conf=Math.min(1,Math.abs(de-tol)/tol)*0.5+0.5;conf-=warns.length*0.12;conf=Math.max(0.05,Math.min(0.99,conf));
+  const cls=de<1?'Fark algılanmaz':de<2?'Çok küçük fark (yakından bakınca)':de<3.5?'Küçük fark':de<5?'Belirgin fark':'Farklı renk';
+  return {ok:de<=tol,de,d00,d76,tol,refLab,sLab,refLin,sLin,W,R,S,LS,LR,gain,useWB,warns,conf,cls,name:$('name').value||'foto'};
+}
+const f1=v=>v.toFixed(1),f2=v=>v.toFixed(2);
+const rgbCss=l=>`rgb(${l.map(v=>Math.round(gam(v))).join(',')})`;
+function show(r){
+  last=r;$('warns').innerHTML='';
+  r.warns.forEach(w=>{const li=document.createElement('li');li.textContent=w;$('warns').append(li)});
+  if(r.de==null){$('verdict').textContent='—';$('verdict').className='';$('add').disabled=true;return}
+  $('verdict').textContent=r.ok?'OK':'NOK';$('verdict').className=r.ok?'ok':'nok';
+  $('cls').textContent=`${r.cls} · tolerans ΔE ≤ ${r.tol}`;
+  $('de').textContent=`ΔE ${f2(r.de)}`;$('conf').textContent=Math.round(r.conf*100)+'%';
+  $('swR').style.background=rgbCss(r.refLin);$('swS').style.background=rgbCss(r.sLin);
+  const L=x=>`L* ${f1(x[0])}  a* ${f1(x[1])}  b* ${f1(x[2])}`,R=x=>x.map(v=>Math.round(v)).join(', ');
+  const rows=[
+    ['Referans Lab',L(r.refLab)+` (${hueName(...r.refLab)})`],['Örnek Lab',L(r.sLab)+` (${hueName(...r.sLab)})`],
+    ['ΔE2000 / ΔE76',`${f2(r.d00.de)} / ${f2(r.d76)}`],['ΔL′ ΔC′ ΔH′',`${f1(r.d00.dL)}  ${f1(r.d00.dC)}  ${f1(r.d00.dH)}`],
+    ['Ham RGB (örnek)',R(r.S.rgb)],['Ham RGB (referans)',r.R?R(r.R.rgb):'sabit referans'],
+    ['Beyaz RGB',r.W?R(r.W.rgb):'—'],['Işık düzeltmesi',r.LS?`yerel beyaz (örnek çevresi ${R(r.LS.rgb)})`:r.useWB?'genel beyaz, kazanç '+r.gain.map(f2).join(' / '):'kapalı']];
+  $('kv').innerHTML='';rows.forEach(([a,b])=>{const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=a;d.textContent=b;$('kv').append(t,d)});
+  $('add').disabled=false;
+}
+$('run').onclick=()=>{const r=analyse();show(r);if(r.de!=null&&$('auto').checked&&$('key').value)askGemini()};
+$('lock').onchange=()=>{if(!$('lock').checked)lockedRef=null;ready()};
+
+/* ---------- Gemini ---------- */
+function snapshot(){
+  draw();const s=Math.min(1,1024/Math.max(cv.width,cv.height)),c=document.createElement('canvas');
+  c.width=Math.round(cv.width*s);c.height=Math.round(cv.height*s);c.getContext('2d').drawImage(cv,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',0.85).split(',')[1];
+}
+const PROMPT=r=>`Bu fotoğraf bir renk kalite kontrol testidir. Kutular: mavi "Beyaz" = beyaz referans kağıt, turuncu "Referans" = referans renk kartı, pembe "Örnek" = kontrol edilen örnek.
+Görevin: (1) referans ve örneğin rengini Türkçe adlandır, (2) beyaz kağıdı dikkate alarak örneğin referansla aynı renk sayılıp sayılamayacağına karar ver, (3) farkı tahmin et.
+${r&&r.de!=null?`Bilgisayarlı görü sonucu: ΔE2000=${f2(r.d00.de)}, tolerans=${r.tol}, karar=${r.ok?'OK':'NOK'}.`:''}
+Yalnızca şu JSON ile cevap ver:
+{"referans_renk":"...","ornek_renk":"...","ayni_renk":true/false,"fark":"yok|az|orta|cok","karar":"OK|NOK","guven":0-1,"aciklama":"en fazla 2 cümle"}`;
+async function askGemini(){
+  const key=$('key').value.trim(),model=$('model').value.trim().replace(/^models\//,'');
+  const out=$('gem');out.hidden=false;
+  if(!key){out.textContent='Önce API anahtarını gir.';return}
+  out.textContent='Gemini düşünüyor…';$('ask').disabled=true;
+  try{
+    const body={contents:[{parts:[{inline_data:{mime_type:'image/jpeg',data:snapshot()}},{text:PROMPT(last)}]}],generationConfig:{temperature:0,responseMimeType:'application/json'}};
+    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(body)});
+    const j=await res.json();
+    if(!res.ok)throw new Error((j.error&&j.error.message)||res.status);
+    const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').replace(/```json|```/g,'').trim();
+    let g;try{g=JSON.parse(txt)}catch(e){out.textContent='Gemini cevabı JSON değil:\n'+txt;return}
+    const gk=String(g.karar||'').toUpperCase().includes('NOK')?'NOK':'OK';
+    const agree=last&&last.de!=null?(gk===(last.ok?'OK':'NOK')?'Sistemle AYNI karar':'Sistemle FARKLI karar'):'';
+    out.textContent=`Gemini (${model})\nReferans: ${g.referans_renk}  ·  Örnek: ${g.ornek_renk}\nAynı renk: ${g.ayni_renk?'evet':'hayır'}  ·  Fark: ${g.fark}  ·  Karar: ${gk}  ·  Güven: ${g.guven}\n${g.aciklama||''}\n${agree}`;
+    if(last)last.gem=gk;
+  }catch(e){
+    out.textContent='Gemini hatası: '+e.message+(String(e.message).includes('Failed to fetch')?'\nBağlantı engellendi. Sayfayı GitHub Pages bağlantısından ya da dosyayı doğrudan tarayıcıda açarak dene.':'');
+  }finally{$('ask').disabled=!img}
+}
+$('ask').onclick=askGemini;
+$('list').onclick=async()=>{
+  const key=$('key').value.trim(),out=$('gem');out.hidden=false;if(!key){out.textContent='Önce API anahtarını gir.';return}
+  try{const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':key}});const j=await res.json();
+    if(!res.ok)throw new Error(j.error?.message||res.status);
+    const ms=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
+    $('models').innerHTML='';ms.forEach(m=>{const o=document.createElement('option');o.value=m;$('models').append(o)});
+    out.textContent=`${ms.length} model bulundu. Model kutusuna tıklayıp seçebilirsin (adında "flash" geçenler ücretsiz katmana uygundur):\n`+ms.filter(m=>m.includes('flash')).join('\n');
+  }catch(e){out.textContent='Model listesi alınamadı: '+e.message}
+};
+
+/* ---------- test tablosu ---------- */
+function renderTests(){
+  const tb=$('tb');tb.innerHTML='';
+  tests.forEach((t,i)=>{const tr=document.createElement('tr');
+    const cells=[i+1,t.name,t.exp||'—',t.sys,f2(t.de),t.gem||'—',t.exp?(t.exp===t.sys?'Evet':'Hayır'):'—'];
+    cells.forEach((v,j)=>{const td=document.createElement('td');td.textContent=v;if(j===6&&t.exp)td.className=t.exp===t.sys?'y':'n';tr.append(td)});
+    const td=document.createElement('td'),b=document.createElement('button');b.textContent='Sil';b.style.minHeight='32px';b.onclick=()=>{tests.splice(i,1);renderTests()};td.append(b);tr.append(td);tb.append(tr)});
+  const lab=tests.filter(t=>t.exp),ok=lab.filter(t=>t.exp===t.sys).length;
+  $('acc').textContent=lab.length?`Doğruluk: ${ok} / ${lab.length} = ${Math.round(100*ok/lab.length)} %`:'Doğruluk: —';
+}
+$('add').onclick=()=>{if(!last||last.de==null)return;tests.push({name:last.name,exp:$('exp').value,sys:last.ok?'OK':'NOK',de:last.de,gem:last.gem||''});renderTests();$('msg').textContent='Eklendi.'};
+const tsv=()=>['No\tFotoğraf\tBeklenen\tSistem sonucu\tΔE\tGemini\tDoğru mu?',...tests.map((t,i)=>[i+1,t.name,t.exp,t.sys,f2(t.de),t.gem,t.exp?(t.exp===t.sys?'Evet':'Hayır'):''].join('\t'))].join('\n');
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(tsv());$('msg').textContent='Kopyalandı.'}catch(e){$('msg').textContent='Kopyalama izni yok.'}};
+$('csv').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+tsv().replace(/\t/g,';')],{type:'text/csv'}));a.download='renk_testleri.csv';a.click()};
+$('reset').onclick=()=>{tests=[];renderTests()};
+
+/* ---------- demo görüntü (sentetik) ---------- */
+$('demo').onclick=()=>{
+  const c=document.createElement('canvas');c.width=1200;c.height=800;const g=c.getContext('2d');
+  const cast=[1+Math.random()*0.15,1,1-Math.random()*0.2],ex=0.75+Math.random()*0.2;
+  const paint=(lr,x,y,w,h)=>{g.fillStyle=`rgb(${lr.map((v,i)=>Math.round(gam(v*cast[i]*ex))).join(',')})`;g.fillRect(x,y,w,h)};
+  paint([0.18,0.17,0.15],0,0,1200,800);paint([0.88,0.88,0.86],60,60,1080,680);
+  const ref=[0.55,0.06,0.05],k=Math.random()<0.5?1:0,smp=k?ref.map(v=>v*(0.97+Math.random()*0.06)):[0.62,0.12,0.04];
+  paint(ref,180,250,300,300);paint(smp,720,250,300,300);
+  const id=g.getImageData(0,0,1200,800);for(let i=0;i<id.data.length;i+=4)for(let j=0;j<3;j++)id.data[i+j]+=Math.round((Math.random()-0.5)*8);g.putImageData(id,0,0);
+  c.toBlob(b=>load(b,`demo_${k?'ayni':'farkli'}.png`).then(()=>{
+    boxes={W:{x0:560,y0:100,x1:660,y1:200},R:{x0:230,y0:300,x1:430,y1:500},S:{x0:770,y0:300,x1:970,y1:500}};$('exp').value=k?'OK':'NOK';draw();ready()}));
+};
+}
+</script>
+</body>
+</html>
